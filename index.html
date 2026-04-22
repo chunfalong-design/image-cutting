@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <title>Grid Architect v6.1 - 智能綠幕去背打包版</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+    <style>
+        :root {
+            --bg-dark: #0a0c12;
+            --panel-bg: #1a1d26;
+            --accent: #00ffcc;
+            --text: #e0e0e0;
+        }
+
+        body {
+            background-color: var(--bg-dark);
+            color: var(--text);
+            font-family: 'Segoe UI', system-ui, sans-serif;
+            margin: 0; display: flex; flex-direction: column; min-height: 100vh;
+        }
+
+        header {
+            padding: 15px 25px;
+            background: var(--panel-bg);
+            border-bottom: 2px solid var(--accent);
+            display: flex; justify-content: space-between; align-items: center;
+            position: sticky; top: 0; z-index: 100;
+        }
+
+        .main-layout { display: flex; flex: 1; height: 600px; }
+
+        /* 側邊控制欄 */
+        .sidebar {
+            width: 350px; background: var(--panel-bg); padding: 20px;
+            border-right: 1px solid #333; overflow-y: auto;
+            display: flex; flex-direction: column; gap: 15px;
+        }
+
+        .group {
+            background: rgba(255,255,255,0.03);
+            border: 1px solid #444; padding: 15px; border-radius: 8px;
+        }
+
+        label { display: block; font-size: 11px; color: #888; margin-bottom: 8px; text-transform: uppercase; }
+
+        input[type="number"], input[type="range"] {
+            width: 100%; background: #000; border: 1px solid #555;
+            color: var(--accent); padding: 8px; margin-bottom: 10px; border-radius: 4px; box-sizing: border-box;
+        }
+
+        /* 預覽區 */
+        .preview-pane {
+            flex: 1; background: #050505; display: flex;
+            justify-content: center; align-items: center; position: relative;
+            overflow: auto; cursor: grab;
+        }
+
+        .canvas-stack { position: relative; background: #111; box-shadow: 0 0 40px rgba(0,0,0,0.5); }
+        canvas { display: block; }
+        #guideLayer { position: absolute; top: 0; left: 0; pointer-events: none; }
+
+        /* 下方結果區 */
+        .gallery-section {
+            padding: 30px; background: #111; border-top: 1px solid #333;
+        }
+        .gallery-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
+        .gallery-grid {
+            display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+            gap: 20px;
+        }
+        .gallery-item {
+            background: #222; border-radius: 8px; padding: 10px; text-align: center;
+            border: 1px solid #444; transition: 0.3s;
+        }
+        .gallery-item:hover { border-color: var(--accent); }
+        .gallery-item canvas {
+            width: 100%; height: auto; background-image: 
+                linear-gradient(45deg, #333 25%, transparent 25%), linear-gradient(-45deg, #333 25%, transparent 25%),
+                linear-gradient(45deg, transparent 75%, #333 75%), linear-gradient(-45deg, transparent 75%, #333 75%);
+            background-size: 10px 10px; margin-bottom: 10px; border-radius: 4px;
+        }
+
+        .btn {
+            background: transparent; color: var(--accent); border: 1px solid var(--accent);
+            padding: 10px; cursor: pointer; font-weight: bold; width: 100%; transition: 0.3s;
+            border-radius: 4px; text-transform: uppercase;
+        }
+        .btn:hover { background: var(--accent); color: #000; }
+        .btn-action { background: var(--accent); color: #000; margin-top: 10px; }
+        .btn-sm { font-size: 10px; padding: 5px; }
+
+        .checkbox-item { display: flex; align-items: center; gap: 8px; font-size: 13px; margin-bottom: 8px; }
+        .info-tag { font-size: 11px; color: #666; line-height: 1.6; border-top: 1px solid #333; padding-top: 10px; }
+    </style>
+</head>
+<body>
+
+<header>
+    <div style="font-weight: 900;">GRIDMASTER <span style="color:var(--accent)">CHROMA v6.1</span></div>
+    <div id="resDisplay" style="font-family: monospace; font-size: 12px; color:var(--accent)">READY</div>
+</header>
+
+<div class="main-layout">
+    <div class="sidebar">
+        <div class="group">
+            <label>1. 單格輸出規格 (px)</label>
+            <div style="display:flex; gap:10px;">
+                <input type="number" id="outW" value="320" title="寬">
+                <input type="number" id="outH" value="270" title="高">
+            </div>
+            <label>2. 佈局格數 (Max 5x3)</label>
+            <div style="display:flex; gap:10px;">
+                <input type="number" id="cols" value="5" min="1" max="5">
+                <input type="number" id="rows" value="3" min="1" max="3">
+            </div>
+        </div>
+
+        <div class="group">
+            <label>3. 比例拉伸 (Stretch)</label>
+            <label style="color:var(--accent); font-size:9px;">Width Scale</label>
+            <input type="range" id="scaleW" min="0.1" max="3" step="0.01" value="1">
+            <label style="color:var(--accent); font-size:9px;">Height Scale</label>
+            <input type="range" id="scaleH" min="0.1" max="3" step="0.01" value="1">
+        </div>
+
+        <div class="group">
+            <label>4. 圖像與處理</label>
+            <button class="btn" onclick="document.getElementById('fileInput').click()">上傳綠幕原圖</button>
+            <input type="file" id="fileInput" hidden accept="image/*">
+            
+            <div style="margin-top:15px;">
+                <div class="checkbox-item"><input type="checkbox" id="removeBg" checked> <span>智能去背 (綠色螢幕濾除)</span></div>
+                <div class="checkbox-item"><input type="checkbox" id="whiteBg"> <span>補白填充 (用於主畫布邊距)</span></div>
+            </div>
+        </div>
+
+        <button class="btn btn-action" onclick="executeSlice()">執行裁切與產生預覽</button>
+    </div>
+
+    <div class="preview-pane" id="dragArea">
+        <div class="canvas-stack">
+            <canvas id="mainCanvas"></canvas>
+            <canvas id="guideLayer"></canvas>
+        </div>
+    </div>
+</div>
+
+<div class="gallery-section" id="gallerySection" style="display:none;">
+    <div class="gallery-header">
+        <h2 style="margin:0; font-size: 1.2rem;">裁切預覽結果 (已綠幕透明化)</h2>
+        <button class="btn" style="width:auto; padding: 10px 30px;" onclick="downloadZip()">打包下載全部 (ZIP)</button>
+    </div>
+    <div class="gallery-grid" id="galleryGrid">
+        </div>
+</div>
+
+<script>
+    const canvas = document.getElementById('mainCanvas');
+    const ctx = canvas.getContext('2d');
+    const guideLayer = document.getElementById('guideLayer');
+    const gCtx = guideLayer.getContext('2d');
+
+    let state = {
+        img: null,
+        x: 0, y: 0,
+        baseW: 0, baseH: 0,
+        isDragging: false, sx: 0, sy: 0,
+        processedSlices: [] // 儲存裁切後的去背 canvas
+    };
+
+    // 監聽畫布設定
+    ['outW', 'outH', 'cols', 'rows', 'scaleW', 'scaleH', 'whiteBg', 'removeBg'].forEach(id => {
+        document.getElementById(id).addEventListener('input', render);
+    });
+
+    function updateLayout() {
+        const ow = parseInt(document.getElementById('outW').value) || 320;
+        const oh = parseInt(document.getElementById('outH').value) || 270;
+        const c = parseInt(document.getElementById('cols').value) || 1;
+        const r = parseInt(document.getElementById('rows').value) || 1;
+
+        canvas.width = ow * c;
+        canvas.height = oh * r;
+        guideLayer.width = canvas.width;
+        guideLayer.height = canvas.height;
+        document.getElementById('resDisplay').innerText = `${c}x${r} Grid | ${ow}x${oh}`;
+    }
+
+    document.getElementById('fileInput').onchange = (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+            const img = new Image();
+            img.onload = () => {
+                state.img = img;
+                autoFit();
+            };
+            img.src = ev.target.result;
+        };
+        reader.readAsDataURL(file);
+    };
+
+    function autoFit() {
+        updateLayout();
+        const ratio = state.img.width / state.img.height;
+        const targetRatio = canvas.width / canvas.height;
+        if (ratio > targetRatio) {
+            state.baseH = canvas.height; state.baseW = canvas.height * ratio;
+        } else {
+            state.baseW = canvas.width; state.baseH = canvas.width / ratio;
+        }
+        state.x = (canvas.width - state.baseW) / 2;
+        state.y = (canvas.height - state.baseH) / 2;
+        render();
+    }
+
+    function render() {
+        updateLayout();
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        
+        if (state.img) {
+            const sw = parseFloat(document.getElementById('scaleW').value);
+            const sh = parseFloat(document.getElementById('scaleH').value);
+            
+            ctx.save();
+            if (document.getElementById('whiteBg').checked) {
+                ctx.fillStyle = "#FFF";
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+            }
+
+            // 繪製拉伸後的原圖 (主畫布不進行綠幕處理，保持預覽完整性)
+            ctx.drawImage(state.img, state.x, state.y, state.baseW * sw, state.baseH * sh);
+            ctx.restore();
+        }
+        drawGuides();
+    }
+
+    function drawGuides() {
+        const ow = parseInt(document.getElementById('outW').value);
+        const oh = parseInt(document.getElementById('outH').value);
+        const c = parseInt(document.getElementById('cols').value);
+        const r = parseInt(document.getElementById('rows').value);
+        gCtx.clearRect(0, 0, guideLayer.width, guideLayer.height);
+        gCtx.strokeStyle = "#00ffcc"; gCtx.lineWidth = 1; gCtx.setLineDash([10, 5]);
+        for(let i=1; i<c; i++) { gCtx.beginPath(); gCtx.moveTo(i*ow, 0); gCtx.lineTo(i*ow, canvas.height); gCtx.stroke(); }
+        for(let j=1; j<r; j++) { gCtx.beginPath(); gCtx.moveTo(0, j*oh); gCtx.lineTo(canvas.width, j*oh); gCtx.stroke(); }
+        gCtx.setLineDash([]); gCtx.strokeRect(0, 0, canvas.width, canvas.height);
+    }
+
+    // 拖拽邏輯
+    const dragArea = document.getElementById('dragArea');
+    dragArea.onmousedown = (e) => { if (state.img) { state.isDragging = true; state.sx = e.clientX - state.x; state.sy = e.clientY - state.y; }};
+    window.onmousemove = (e) => { if (state.isDragging) { state.x = e.clientX - state.sx; state.y = e.clientY - state.sy; render(); }};
+    window.onmouseup = () => state.isDragging = false;
+
+    // --- 核心功能：裁切、Chroma Key 綠幕去背與預覽 ---
+
+    function executeSlice() {
+        if (!state.img) return alert("請先上傳原圖");
+        
+        const ow = parseInt(document.getElementById('outW').value);
+        const oh = parseInt(document.getElementById('outH').value);
+        const c = parseInt(document.getElementById('cols').value);
+        const r = parseInt(document.getElementById('rows').value);
+        const doRemoveBg = document.getElementById('removeBg').checked;
+
+        const grid = document.getElementById('galleryGrid');
+        grid.innerHTML = ""; 
+        state.processedSlices = [];
+        document.getElementById('gallerySection').style.display = "block";
+
+        for (let j = 0; j < r; j++) {
+            for (let i = 0; i < c; i++) {
+                // 建立用於導出與預覽的單格 Canvas
+                const sliceCanvas = document.createElement('canvas');
+                sliceCanvas.width = ow;
+                sliceCanvas.height = oh;
+                const sCtx = sliceCanvas.getContext('2d');
+
+                // 1. 從主畫布擷取像素 (包含 Stretcher 形變與位移)
+                sCtx.drawImage(canvas, i*ow, j*oh, ow, oh, 0, 0, ow, oh);
+
+                // 2. 如果勾選去背，進行 Chroma Key 像素處理
+                if (doRemoveBg) {
+                    processChromaKey(sliceCanvas);
+                }
+
+                // 3. 產生預覽元件
+                const item = document.createElement('div');
+                item.className = 'gallery-item';
+                item.innerHTML = `
+                    <div style="font-size:10px; color:#888; margin-bottom:5px;">${j+1}行 / ${i+1}欄</div>
+                    <div class="canvas-holder"></div>
+                    <button class="btn btn-sm" onclick="downloadSingle(this, ${i}, ${j})">下載透明 PNG</button>
+                `;
+                // 將 Canvas 注入預覽區 (其 CSS 背景為棋盤格)
+                item.querySelector('.canvas-holder').appendChild(sliceCanvas);
+                grid.appendChild(item);
+
+                // 4. 儲存至 ZIP 打包隊列
+                state.processedSlices.push({
+                    canvas: sliceCanvas,
+                    name: `Slice_${ow}x${oh}_R${j+1}C${i+1}.png`
+                });
+            }
+        }
+        // 自動捲動到結果區
+        window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
+    }
+
+    /**
+     * Chroma Key 綠幕去背演算法
+     * 原理：識別像素中綠色(G)顯著大於紅(R)與藍(B)的區域
+     */
+    function processChromaKey(targetCanvas) {
+        const ctx = targetCanvas.getContext('2d');
+        const imgData = ctx.getImageData(0, 0, targetCanvas.width, targetCanvas.height);
+        const data = imgData.data;
+
+        // 演算法參數 (容差 Tolerance)
+        // 數值越小，對綠色的判斷越嚴格；數值越大，會濾除更多接近綠色的邊緣。
+        const similarityTolerance = 30; 
+        
+        for (let i = 0; i < data.length; i += 4) {
+            const r = data[i], g = data[i+1], b = data[i+2];
+
+            // Chroma Key 核心判斷：
+            // 1. 綠色分量必須具有一定亮度 (g > 70)
+            // 2. 綠色分量必須顯著大於紅色分量 (g > r + tol)
+            // 3. 綠色分量必須顯著大於藍色分量 (g > b + tol)
+            if (g > 70 && g > r + similarityTolerance && g > b + similarityTolerance) {
+                // 符合綠幕特徵，將 Alpha 通道設為 0 (完全透明)
+                data[i+3] = 0; 
+            }
+        }
+        // 將處理後的像素數據放回 Canvas
+        ctx.putImageData(imgData, 0, 0);
+    }
+
+    function downloadSingle(btn, i, j) {
+        const ow = document.getElementById('outW').value;
+        const oh = document.getElementById('outH').value;
+        const canvas = btn.parentElement.querySelector('canvas');
+        const link = document.createElement('a');
+        link.download = `Slice_${ow}x${oh}_R${j+1}C${i+1}.png`;
+        link.href = canvas.toDataURL("image/png");
+        link.click();
+    }
+
+    async function downloadZip() {
+        if (state.processedSlices.length === 0) return;
+        
+        const zip = new JSZip();
+        // 建立資料夾
+        const folder = zip.folder("Slices_Transparency_Pack");
+
+        state.processedSlices.forEach(item => {
+            // 將畫布轉為 Base64
+            const dataUrl = item.canvas.toDataURL("image/png");
+            // 移除 Base64 開頭的描述資訊
+            const base64Data = dataUrl.replace(/^data:image\/(png|jpg);base64,/, "");
+            // 注入 ZIP
+            folder.file(item.name, base64Data, {base64: true});
+        });
+
+        // 產生 Blob 並利用 FileSaver 下載
+        const content = await zip.generateAsync({type:"blob"});
+        saveAs(content, "Grid_Slices_Pack.zip");
+    }
+
+    updateLayout();
+</script>
+</body>
+</html>
